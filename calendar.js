@@ -41,7 +41,7 @@ function calHTML() {
   return `<div><button data-move="-1" aria-label="Previous month">‹</button> <b>${new Date(y, m - 1).toLocaleString('en', { month: 'long', year: 'numeric' })}</b> <button data-move="1" aria-label="Next month">›</button></div>
   <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center">${cells}</div><h2>${picked}</h2>
   ${dayEvents(picked).map(x => `<div class="row">${x.start_time.slice(0, 5)} to ${x.end_time.slice(0, 5)}: <b>${esc(x.title)}</b>
-    <button data-evedit="${x.id}">Edit</button> <button data-evdel="${x.id}">Delete</button></div>`).join('') || '<p>Nothing planned.</p>'}
+    <button data-remind="${x.id}">Remind me</button> <button data-evedit="${x.id}">Edit</button> <button data-evdel="${x.id}">Delete</button></div>`).join('') || '<p>Nothing planned.</p>'}
   <form id="ev"><input id="title" placeholder="AI class" value="${esc(e?.title || '')}" required>
     <label>Date<input id="evdate" type="date" value="${e?.on_date || picked}" required></label>
     <label>From<input id="start" type="time" value="${e?.start_time.slice(0, 5) || ''}" required></label>
@@ -57,6 +57,17 @@ function calWire() {
   const each = (sel, fn) => document.querySelectorAll(sel).forEach(el => el.onclick = () => fn(el.dataset));
   each('[data-move]', d => { const [y, m] = month.split('-').map(Number); month = new Date(y, m - 1 + +d.move, 1).toLocaleDateString('en-CA').slice(0, 7); draw(); });
   each('[data-day]', d => { picked = d.day; evId = ''; ideas = []; draw(); });
+  each('[data-remind]', d => {
+    const x = EV.find(e => e.id === d.remind);
+    const at = t => x.on_date.replace(/-/g, '') + 'T' + t.slice(0, 5).replace(':', '') + '00';
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//attendance//EN', 'BEGIN:VEVENT', 'UID:' + x.id,
+      'DTSTAMP:' + new Date().toISOString().replace(/[-:]|\.\d+/g, ''), 'DTSTART:' + at(x.start_time), 'DTEND:' + at(x.end_time),
+      'SUMMARY:' + x.title.replace(/[\\;,]/g, '\\$&'), 'BEGIN:VALARM', 'TRIGGER:-PT30M', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+    a.download = 'reminder.ics'; a.click();
+    say('Reminder file saved. Open it to add it to your calendar.');
+  });
   each('[data-evedit]', d => { evId = d.evedit; draw(); });
   each('[data-evdel]', async d => { if (!confirm('Delete this event?')) return; await run(db.from('events').delete().eq('id', d.evdel)); ideas = []; load(); });
   each('[data-take]', async d => {

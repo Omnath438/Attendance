@@ -4,19 +4,24 @@
 <title>Attendance register</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
-<meta name="theme-color" content="#2746a6">
+<meta name="theme-color" content="#5b34c9">
 <style>
-:root{color-scheme:light dark;--bg:#f3f6fb;--card:#fff;--ink:#14213d;--line:#b9c6dd;--blue:#2746a6;--red:#b4232f}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1628;--card:#18223a;--ink:#e8edf8;--line:#3a486b;--blue:#8da6f5;--red:#ff8b94}}
-body{font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:640px;margin:auto;padding:16px}
-input,select,button{font:inherit;padding:10px;margin:4px 0;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);box-sizing:border-box}
+:root{color-scheme:light dark;--bg:#f4f1fb;--card:#fff;--ink:#1e1b2e;--line:#d8d0ee;--main:#5b34c9;--on:#fff;--yes:#0b7a53;--red:#c02656;--wait:#8a5a00}
+@media(prefers-color-scheme:dark){:root{--bg:#13111c;--card:#1f1b2d;--ink:#f0edfa;--line:#3d355a;--main:#b7a1ff;--on:#181226;--yes:#52d6a4;--red:#ff85a8;--wait:#ffcb66}}
+body{font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:640px;margin:auto;padding:16px 16px 100px}
+input,select,button{font:inherit;padding:11px 14px;margin:4px 0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);box-sizing:border-box}
 form input,form select,.full{width:100%}
-button{cursor:pointer;color:var(--blue);font-weight:600}
-.on{background:var(--blue);color:var(--card)}
-.no{background:var(--red);color:var(--card)}
-.row{border-bottom:1px solid var(--line);padding:10px 0}
-nav button{margin-right:4px}
-h1{font-family:Georgia,serif;border-bottom:3px double var(--red)}
+button{cursor:pointer;color:var(--main);font-weight:600;box-shadow:0 3px 0 var(--line);touch-action:manipulation;transition:transform .08s,box-shadow .08s}
+button:active{transform:translateY(3px) scale(.96);box-shadow:none;filter:brightness(.9)}
+.on{background:var(--main);color:var(--on)}
+.yes{background:var(--yes);color:var(--on)}
+.no{background:var(--red);color:var(--on)}
+.row{background:var(--card);border-left:5px solid var(--main);border-radius:12px;padding:12px;margin:8px 0}
+nav button{margin-right:5px;padding:9px 11px}
+h1{color:var(--main)}
+#msg{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));max-width:600px;margin:auto;padding:14px;border-radius:12px;font-weight:700;z-index:9;color:var(--on)}
+#msg:empty{display:none}
+#msg.ok{background:var(--yes)}#msg.bad{background:var(--red)}#msg.wait{background:var(--wait)}
 </style></head><body>
 <h1>Attendance register</h1>
 <p id="msg" role="status"></p>
@@ -30,8 +35,18 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const today = () => new Date().toLocaleDateString('en-CA');
-const say = t => $('msg').textContent = t || '';
-let user, R = [], C = [], M = [], tab = 'Mark', date = today(), place = '', rid = '', editing = '', recovering = false;
+let hide;
+const say = t => {
+  const m = $('msg');
+  clearTimeout(hide);
+  m.textContent = t || '';
+  m.className = /saved|created|check your email/i.test(t) ? 'ok' : /please wait/i.test(t) ? 'wait' : 'bad';
+  if (m.className === 'ok') hide = setTimeout(() => m.textContent = '', 6000);
+};
+document.addEventListener('pointerdown', e => { if (e.target.closest('button')) navigator.vibrate?.(15); });
+const linkError = new URLSearchParams(location.hash.slice(1)).get('error_description');
+if (linkError) say(linkError);
+let phone = '', user, R = [], C = [], M = [], tab = 'Mark', date = today(), place = '', rid = '', editing = '', recovering = false;
 
 async function run(q) {
   const { data, error } = await q;
@@ -83,7 +98,7 @@ function draw() {
   if (!places().includes(place)) place = places()[0] || '';
   const mine = R.filter(r => r.place === place);
   if (!mine.some(r => r.id === rid)) rid = mine.at(-1)?.id || '';
-  let h = `<nav>${['Mark','Calendar','Routine','Report'].map(t => `<button data-tab="${t}" class="${t === tab ? 'on' : ''}">${t}</button>`).join('')}<button id="out">Log out</button></nav>`;
+  let h = `<nav>${['Mark','Calendar','Routine','Report','Settings'].map(t => `<button data-tab="${t}" class="${t === tab ? 'on' : ''}">${t}</button>`).join('')}<button id="out">Log out</button></nav>`;
   if (places().length) h += `<select id="place" class="full" aria-label="Place">${options(places().map(p => [p, p]), place)}</select>`;
 
   if (tab === 'Mark') {
@@ -93,7 +108,7 @@ function draw() {
     h += list.map(c => {
       const m = M.find(m => m.class_id === c.id && m.on_date === date);
       return `<div class="row"><b>${esc(c.subject)}</b>, ${esc(c.teacher)}<br>
-        <button data-mark="${c.id}" data-v="1" class="${m?.present ? 'on' : ''}">Present</button>
+        <button data-mark="${c.id}" data-v="1" class="${m?.present ? 'yes' : ''}">Present</button>
         <button data-mark="${c.id}" data-v="0" class="${m && !m.present ? 'no' : ''}">Absent</button>
         ${m ? `<button data-clear="${c.id}">Delete</button>` : ''}</div>`;
     }).join('') || '<p>No classes for this day. Add them in Routine.</p>';
@@ -128,6 +143,8 @@ function draw() {
     h += line('Total', marks) + '<h2>By subject</h2>' + group('subject') + '<h2>By teacher</h2>' + group('teacher');
   }
   if (tab === 'Calendar') h += calHTML();
+  if (tab === 'Settings') h += `<h2>Settings</h2><form id="set"><label>Phone number<input id="myphone" type="tel" value="${esc(phone)}"></label><button class="full on">Save number</button></form>
+    <p>For reminders, open Calendar and tap “Remind me” on an event.</p>`;
   $('app').innerHTML = h;
   wire();
   calWire();
@@ -135,12 +152,19 @@ function draw() {
 
 function wire() {
   const each = (sel, fn) => document.querySelectorAll(sel).forEach(el => el.onclick = () => fn(el.dataset));
+  if ($('set')) $('set').onsubmit = async e => {
+    e.preventDefault();
+    const value = $('myphone').value.trim();
+    const { error } = await db.auth.updateUser({ data: { phone: value } });
+    if (error) return say(error.message);
+    phone = value; say('Number saved.');
+  };
   each('[data-tab]', d => { tab = d.tab; editing = ''; say(); draw(); load(); });
   $('out').onclick = () => db.auth.signOut();
   if ($('place')) $('place').onchange = e => { place = e.target.value; rid = ''; draw(); };
   if ($('rid')) $('rid').onchange = e => { rid = e.target.value; draw(); };
   if ($('date')) $('date').onchange = e => { date = e.target.value || today(); draw(); };
-  each('[data-mark]', async d => { await run(db.from('marks').upsert({ class_id: d.mark, on_date: date, present: d.v === '1' })); load(); });
+  each('[data-mark]', async d => { await run(db.from('marks').upsert({ class_id: d.mark, on_date: date, present: d.v === '1' })); say('Attendance saved.'); load(); });
   each('[data-clear]', async d => { await run(db.from('marks').delete().match({ class_id: d.clear, on_date: date })); load(); });
   each('[data-edit]', d => { editing = d.edit; draw(); });
   each('[data-del]', async d => {
@@ -171,6 +195,7 @@ cal.onload = () => db.auth.onAuthStateChange((event, session) => setTimeout(() =
   if (event === 'PASSWORD_RECOVERY') { recovering = true; return authView('reset'); }
   if (recovering) return;
   if (!session) { user = null; R = C = M = EV = []; ideas = []; ask = evId = ''; return authView(); }
+  phone = session.user.user_metadata?.phone || '';
   if (user !== session.user.id) { user = session.user.id; load(); }
 }));
 document.body.append(cal);
