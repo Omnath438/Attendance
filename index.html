@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Attendance register</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#2746a6">
+<style>
+:root{color-scheme:light dark;--bg:#f3f6fb;--card:#fff;--ink:#14213d;--line:#b9c6dd;--blue:#2746a6;--red:#b4232f}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1628;--card:#18223a;--ink:#e8edf8;--line:#3a486b;--blue:#8da6f5;--red:#ff8b94}}
+body{font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:640px;margin:auto;padding:16px}
+input,select,button{font:inherit;padding:10px;margin:4px 0;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);box-sizing:border-box}
+form input,form select,.full{width:100%}
+button{cursor:pointer;color:var(--blue);font-weight:600}
+.on{background:var(--blue);color:var(--card)}
+.no{background:var(--red);color:var(--card)}
+.row{border-bottom:1px solid var(--line);padding:10px 0}
+nav button{margin-right:4px}
+h1{font-family:Georgia,serif;border-bottom:3px double var(--red)}
+</style></head><body>
+<h1>Attendance register</h1>
+<p id="msg" role="status"></p>
+<main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Paste your two values from Supabase: Project Settings > API
+const URL_ = 'https://oewcruboblducvknuowc.supabase.co', KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ld2NydWJvYmxkdWN2a251b3djIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgxNzI1MjAsImV4cCI6MjExMzc0ODUyMH0.-8rEUQU84CxHRn6QwX3-fnvRkTM_Go4XB1kG4pk0FaY';
+const db = supabase.createClient(URL_, KEY);
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const today = () => new Date().toLocaleDateString('en-CA');
+const say = t => $('msg').textContent = t || '';
+let user, R = [], C = [], M = [], tab = 'Mark', date = today(), place = '', rid = '', editing = '', recovering = false;
+
+async function run(q) {
+  const { data, error } = await q;
+  if (error) { say(error.message); throw error; }
+  return data;
+}
+async function all(table) {
+  let out = [], page;
+  do {
+    page = await run(db.from(table).select('*').order(table === 'marks' ? 'on_date' : 'id').order(table === 'marks' ? 'class_id' : 'id').range(out.length, out.length + 999));
+    out = out.concat(page);
+  } while (page.length === 1000);
+  return out;
+}
+async function load() {
+  [R, C, M, EV] = await Promise.all([all('routines'), all('classes'), all('marks'), all('events')]);
+  R.sort((a, b) => a.starts.localeCompare(b.starts));
+  draw();
+}
+
+function authView(mode = 'in') {
+  const title = { in: 'Log in', up: 'Sign up', forgot: 'Send reset link', reset: 'Save new password' }[mode];
+  $('app').innerHTML = `<form id="f">
+    ${mode !== 'reset' ? '<input id="email" type="email" placeholder="Email" required>' : ''}
+    ${mode === 'up' ? '<input id="phone" type="tel" placeholder="Phone number (optional)">' : ''}
+    ${mode !== 'forgot' ? '<input id="pass" type="password" minlength="8" placeholder="Password (8+ characters)" required>' : ''}
+    <button class="full on">${title}</button></form>
+    ${mode === 'in' ? '<button data-m="up">Create account</button> <button data-m="forgot">Forgot password?</button>' : mode !== 'reset' ? '<button data-m="in">Back to log in</button>' : ''}`;
+  document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { say(); authView(b.dataset.m); });
+  $('f').onsubmit = async e => {
+    e.preventDefault(); say('Please wait…');
+    const email = $('email')?.value, password = $('pass')?.value, back = location.origin + location.pathname;
+    const { error } =
+      mode === 'in' ? await db.auth.signInWithPassword({ email, password }) :
+      mode === 'up' ? await db.auth.signUp({ email, password, options: { emailRedirectTo: back, data: { phone: $('phone').value } } }) :
+      mode === 'forgot' ? await db.auth.resetPasswordForEmail(email, { redirectTo: back }) :
+      await db.auth.updateUser({ password });
+    if (error) return say(error.message);
+    say(mode === 'up' || mode === 'forgot' ? 'Check your email for the link.' : '');
+    if (mode === 'reset') { recovering = false; load(); }
+  };
+}
+
+const places = () => [...new Set(R.map(r => r.place))];
+const routineOn = d => R.filter(r => r.place === place && r.starts <= d).pop();
+const options = (list, sel) => list.map(([v, t]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`).join('');
+
+function draw() {
+  if (!places().includes(place)) place = places()[0] || '';
+  const mine = R.filter(r => r.place === place);
+  if (!mine.some(r => r.id === rid)) rid = mine.at(-1)?.id || '';
+  let h = `<nav>${['Mark','Calendar','Routine','Report'].map(t => `<button data-tab="${t}" class="${t === tab ? 'on' : ''}">${t}</button>`).join('')}<button id="out">Log out</button></nav>`;
+  if (places().length) h += `<select id="place" class="full" aria-label="Place">${options(places().map(p => [p, p]), place)}</select>`;
+
+  if (tab === 'Mark') {
+    const r = routineOn(date), day = new Date(date + 'T00:00').getDay();
+    const list = C.filter(c => c.routine_id === r?.id && c.day === day);
+    h += `<input id="date" type="date" class="full" value="${date}" max="${today()}"><h2>${DAYS[day]}</h2>`;
+    h += list.map(c => {
+      const m = M.find(m => m.class_id === c.id && m.on_date === date);
+      return `<div class="row"><b>${esc(c.subject)}</b>, ${esc(c.teacher)}<br>
+        <button data-mark="${c.id}" data-v="1" class="${m?.present ? 'on' : ''}">Present</button>
+        <button data-mark="${c.id}" data-v="0" class="${m && !m.present ? 'no' : ''}">Absent</button>
+        ${m ? `<button data-clear="${c.id}">Delete</button>` : ''}</div>`;
+    }).join('') || '<p>No classes for this day. Add them in Routine.</p>';
+  }
+
+  if (tab === 'Routine') {
+    if (mine.length) h += `<select id="rid" class="full" aria-label="Routine version">${options(mine.map(r => [r.id, 'Routine from ' + r.starts]), rid)}</select>`;
+    const list = C.filter(c => c.routine_id === rid).sort((a, b) => a.day - b.day);
+    h += list.map(c => `<div class="row">${DAYS[c.day]}: <b>${esc(c.subject)}</b>, ${esc(c.teacher)}
+      <button data-edit="${c.id}">Correct</button> <button data-del="${c.id}">Remove</button></div>`).join('');
+    const e = C.find(c => c.id === editing && c.routine_id === rid);
+    const suggest = k => [...new Set(C.filter(c => R.some(r => r.id === c.routine_id && r.place === place)).map(c => c[k]))].map(v => `<option value="${esc(v)}">`).join('');
+    if (rid) h += `<h2>${e ? 'Correct class' : 'Add class'}</h2><form id="cls">
+      <select id="day" aria-label="Day">${DAYS.map((d, i) => `<option value="${i}" ${e?.day === i ? 'selected' : ''}>${d}</option>`).join('')}</select>
+      <input id="subject" list="subs" placeholder="Subject or lab" value="${esc(e?.subject || '')}" required>
+      <input id="teacher" list="teach" placeholder="Sir or ma’am" value="${esc(e?.teacher || '')}" required>
+      <datalist id="subs">${suggest('subject')}</datalist><datalist id="teach">${suggest('teacher')}</datalist>
+      <button class="full on">Save class</button></form>`;
+    h += `<h2>New place or new routine</h2><p>For a timetable change, use the same place name and the date it starts. Past attendance stays as it was.</p>
+      <form id="rou"><input id="pname" placeholder="College, School, Tuition" value="${esc(place)}" required>
+      <input id="starts" type="date" value="${today()}" required><button class="full">Create routine</button></form>`;
+  }
+
+  if (tab === 'Report') {
+    const ids = new Map(C.filter(c => R.some(r => r.id === c.routine_id && r.place === place)).map(c => [c.id, c]));
+    const marks = M.filter(m => ids.has(m.class_id));
+    const line = (name, list) => {
+      const p = list.filter(m => m.present).length;
+      return `<div class="row"><b>${esc(name)}</b>: ${p} of ${list.length} attended, ${list.length - p} missed (${list.length ? Math.round(p / list.length * 100) : 0}%)</div>`;
+    };
+    const group = k => [...new Set(marks.map(m => ids.get(m.class_id)[k]))].map(v => line(v, marks.filter(m => ids.get(m.class_id)[k] === v))).join('');
+    h += line('Total', marks) + '<h2>By subject</h2>' + group('subject') + '<h2>By teacher</h2>' + group('teacher');
+  }
+  if (tab === 'Calendar') h += calHTML();
+  $('app').innerHTML = h;
+  wire();
+  calWire();
+}
+
+function wire() {
+  const each = (sel, fn) => document.querySelectorAll(sel).forEach(el => el.onclick = () => fn(el.dataset));
+  each('[data-tab]', d => { tab = d.tab; editing = ''; say(); draw(); load(); });
+  $('out').onclick = () => db.auth.signOut();
+  if ($('place')) $('place').onchange = e => { place = e.target.value; rid = ''; draw(); };
+  if ($('rid')) $('rid').onchange = e => { rid = e.target.value; draw(); };
+  if ($('date')) $('date').onchange = e => { date = e.target.value || today(); draw(); };
+  each('[data-mark]', async d => { await run(db.from('marks').upsert({ class_id: d.mark, on_date: date, present: d.v === '1' })); load(); });
+  each('[data-clear]', async d => { await run(db.from('marks').delete().match({ class_id: d.clear, on_date: date })); load(); });
+  each('[data-edit]', d => { editing = d.edit; draw(); });
+  each('[data-del]', async d => {
+    if (!confirm('Remove this class AND all its attendance?')) return;
+    await run(db.from('classes').delete().eq('id', d.del)); load();
+  });
+  if ($('cls')) $('cls').onsubmit = async e => {
+    e.preventDefault();
+    const row = { routine_id: rid, day: +$('day').value, subject: $('subject').value.trim(), teacher: $('teacher').value.trim() };
+    await run(editing ? db.from('classes').update(row).eq('id', editing) : db.from('classes').insert(row));
+    editing = ''; say('Class saved.'); load();
+  };
+  if ($('rou')) $('rou').onsubmit = async e => {
+    e.preventDefault();
+    const name = $('pname').value.trim(), starts = $('starts').value;
+    const prev = R.filter(r => r.place === name && r.starts < starts).pop();
+    const made = await run(db.from('routines').insert({ place: name, starts }).select().single());
+    const copy = C.filter(c => c.routine_id === prev?.id).map(({ day, subject, teacher }) => ({ routine_id: made.id, day, subject, teacher }));
+    if (copy.length) await run(db.from('classes').insert(copy));
+    place = name; rid = made.id; say('Routine created.'); load();
+  };
+}
+
+document.head.append(Object.assign(document.createElement('style'), { textContent: 'label{display:block}' }));
+const cal = document.createElement('script');
+cal.src = 'calendar.js';
+cal.onload = () => db.auth.onAuthStateChange((event, session) => setTimeout(() => {
+  if (event === 'PASSWORD_RECOVERY') { recovering = true; return authView('reset'); }
+  if (recovering) return;
+  if (!session) { user = null; R = C = M = EV = []; ideas = []; ask = evId = ''; return authView(); }
+  if (user !== session.user.id) { user = session.user.id; load(); }
+}));
+document.body.append(cal);
+// Refresh when you come back, so phone and laptop stay in step
+document.addEventListener('visibilitychange', () => { if (!document.hidden && user && !recovering && tab !== 'Routine' && tab !== 'Calendar') load(); });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body></html>
